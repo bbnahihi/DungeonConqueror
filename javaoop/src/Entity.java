@@ -5,7 +5,8 @@ public class Entity {
     public int x, y;      
     public int speed;     
     public Rectangle solidArea; 
-    
+    public boolean collisionOn = false;
+    public boolean isGhost = false;
     // --- SỬA LẠI KHU VỰC HÌNH ẢNH ---
     public BufferedImage image;
     public BufferedImage image1, image2; // Lưu 2 trạng thái ảnh khác nhau

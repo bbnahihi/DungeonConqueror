@@ -25,6 +25,8 @@ public class GamePanel extends JPanel implements Runnable {
     public final int pauseState = 2;
     public final int gameOverState = 3;
     public final int gameWinState = 4;
+    public final int upgradeState = 5; // Trạng thái chọn nâng cấp
+    public int[] availableUpgrades = new int[3]; // Lưu 3 lựa chọn hiện tại
 
     Thread gameThread;
     KeyHandler keyH = new KeyHandler(this);
@@ -37,6 +39,7 @@ public class GamePanel extends JPanel implements Runnable {
     public ArrayList<Monster> monsterList = new ArrayList<>();
     // QUẢN LÝ BẢN ĐỒ VÀ VA CHẠM
     public CollisionChecker cChecker = new CollisionChecker(this); // THÊM DÒNG NÀY
+    public PathFinder pFinder = new PathFinder(this);
     public UI ui = new UI(this);
     public int currentLevel = 1;
 
@@ -51,6 +54,18 @@ public class GamePanel extends JPanel implements Runnable {
     public final int THEME_DESERT = 2;
     
     public int currentTheme = THEME_FOREST; // Mặc định là Rừng
+    public int previousState; // Ghi nhớ xem Options được gọi từ Menu hay Pause
+
+    // Thêm 2 state mới
+    public final int characterState = 6; // Màn hình chọn nhân vật
+    public final int optionsState = 7;   // Màn hình cài đặt
+
+    // Thêm biến lưu trữ Âm lượng (Mức từ 0 đến 5, mặc định là 3)
+    public int musicVolume = 3;
+    public int seVolume = 3;
+
+    // Danh sách lưu trữ chữ số sát thương
+    public java.util.ArrayList<FloatingText> floatingTextList = new java.util.ArrayList<>();
 
     public GamePanel() {
         this.setPreferredSize(new Dimension(screenWidth, screenHeight));
@@ -85,7 +100,9 @@ public class GamePanel extends JPanel implements Runnable {
         if (gameState == playState) {
             player.update(); 
 
-            // CẬP NHẬT QUÁI VẬT VÀ VA CHẠM VỚI NGƯỜI
+            // ==========================================
+            // 1. CẬP NHẬT QUÁI VẬT VÀ VA CHẠM VỚI NGƯỜI
+            // ==========================================
             for (int i = 0; i < monsterList.size(); i++) {
                 Monster m = monsterList.get(i);
                 m.update();
@@ -95,122 +112,97 @@ public class GamePanel extends JPanel implements Runnable {
                     player.invincible = true; 
                     
                     if (player.hp <= 0) {
-                        gameState = gameOverState; // CHẾT THÌ CHUYỂN SANG TRẠNG THÁI GAME OVER
-                        stopMusic(); // TẮT NHẠC NỀN
-                        playSE(5);   // PHÁT NHẠC GAME OVER (File số 3)
+                        gameState = gameOverState; 
+                        stopMusic(); 
+                        playSE(5);   
                     }
                 }
             }
 
-            // CẬP NHẬT ĐẠN VÀ XÉT VA CHẠM
+            // ==========================================
+            // 2. CẬP NHẬT ĐẠN (SIÊU TỐI ƯU)
+            // ==========================================
             for (int i = 0; i < bulletList.size(); i++) {
                 Bullet b = bulletList.get(i);
-                b.update();
+                b.update(); // Bullet tự lo việc xét chạm tường và bắn quái (Xuyên thấu/Crit) ở trong này rồi!
 
-                // Xóa đạn nếu bay ra ngoài màn hình
-                // Thay đoạn "b.x > screenWidth..." thành đoạn này:
-                if (b.x < 0 || b.x > maxWorldCol * tileSize || b.y < 0 || b.y > maxWorldRow * tileSize) {
+                // Xóa đạn nếu ĐÃ CHẾT (chạm tường/hết lực xuyên) HOẶC bay ra ngoài màn hình
+                if (b.alive == false || b.x < 0 || b.x > maxWorldCol * tileSize || b.y < 0 || b.y > maxWorldRow * tileSize) {
                     bulletList.remove(i);
                     i--; 
                     continue; 
                 }
 
-                Rectangle bulletHitbox = new Rectangle(b.x, b.y, 10, 10);
-                boolean hit = false;
-
-                // NẾU LÀ ĐẠN CỦA NGƯỜI CHƠI -> Bắn quái
-                // NẾU LÀ ĐẠN CỦA NGƯỜI CHƠI -> Bắn quái
-                if (b.isPlayerBullet == true) {
-                    for (int j = 0; j < monsterList.size(); j++) {
-                        Monster m = monsterList.get(j);
-                        if (bulletHitbox.intersects(m.getBounds())) {
-                            
-                            m.hp -= b.damage; // ĐÃ SỬA TỪ m.hp-- THÀNH m.hp -= b.damage
-                            
-                            hit = true; 
-                        
-                            if (m.hp <= 0) {
-                                generateParticles(m.x, m.y);
-                                monsterList.remove(j); 
-                            }
-                            break; 
-                        }
-                    }
-                }
-                // NẾU LÀ ĐẠN CỦA QUÁI VẬT -> Bắn người chơi
-                else {
-                    if (bulletHitbox.intersects(player.getBounds()) && player.invincible == false) {
+                // CHỈ CẦN XỬ LÝ LỖI ĐẠN QUÁI BẮN TRÚNG NGƯỜI CHƠI TẠI ĐÂY
+                if (b.isPlayerBullet == false) {
+                    if (b.getBounds().intersects(player.getBounds()) && player.invincible == false) {
                         player.hp -= b.damage;
                         player.invincible = true; 
-                        hit = true;
+                        
+                        bulletList.remove(i); // Đạn trúng người thì nổ/biến mất
+                        i--;
                         
                         if (player.hp <= 0) {
                             gameState = gameOverState; 
-                            stopMusic(); // TẮT NHẠC NỀN
-                            playSE(5);   // PHÁT NHẠC GAME OVER (File số 3)
+                            stopMusic(); 
+                            playSE(5);   
                         }
                     }
                 }
+            }
 
-                // Nếu đạn trúng đích (bất kể là trúng ai) thì xóa viên đạn đó
-                if (hit == true) {
-                    bulletList.remove(i);
+            // ==========================================
+            // 3. QUÉT DỌN CHIẾN TRƯỜNG (XÓA QUÁI CHẾT)
+            // ==========================================
+            // Vì Bullet.java chỉ trừ máu (để xử lý xuyên thấu), ta phải dọn xác quái ở đây
+            for (int i = 0; i < monsterList.size(); i++) {
+                if (monsterList.get(i).hp <= 0) {
+                    generateParticles(monsterList.get(i).x, monsterList.get(i).y);
+                    monsterList.remove(i);
                     i--;
                 }
-   
             }
-            // LOGIC SÁT THƯƠNG TỪ DAO CỦA KIẾM SĨ
-            if (player.classType == 1 && player.isMeleeAttacking) {
-            
-            // 1. Dao chém trúng quái
-            for (int i = 0; i < monsterList.size(); i++) {
-                Monster m = monsterList.get(i);
-                if (player.meleeHitbox.intersects(m.getBounds())) {
-                    m.hp -= player.meleeDamage; // Trừ tới 3 máu!
-                    
-                    // Chỉ gây sát thương 1 lần mỗi nhát chém để tránh quái bay hơi ngay lập tức
-                    // (Tùy chọn: bạn có thể thêm biến thời gian miễn nhiễm (i-frame) cho quái)
-                    
-                    if (m.hp <= 0) monsterList.remove(i);
-                }
-            }
-            
-            // 2. KIẾM SĨ CẢN ĐẠN CỦA QUÁI
-            for (int i = 0; i < bulletList.size(); i++) {
-                Bullet b = bulletList.get(i);
-                // Giả sử đạn của quái có biến isPlayerBullet = false
-                if (!b.isPlayerBullet && player.meleeHitbox.intersects(b.getBounds())) {
-                    bulletList.remove(i); // Đạn quái chạm vào kiếm sẽ bị chém đứt!
-                }
-            }
-        }
 
-            // LOGIC CHUYỂN MÀN / CHIẾN THẮNG
-            if (monsterList.isEmpty()) {
-            // Tọa độ Thế giới của cửa (Phải khớp với tọa độ vẽ ở Bước 2)
-            Rectangle doorWorldHitbox = new Rectangle(20 * tileSize, 20 * tileSize, tileSize * 2, tileSize);
-            
-            // So sánh Hitbox Thế giới của người chơi với Hitbox Thế giới của cửa
-            if (player.getBounds().intersects(doorWorldHitbox)) {
-                if (currentLevel < 10) { // ĐÃ SỬA THÀNH 10
-                    nextLevel();
-                } else {
-                    gameState = gameWinState; // Giết Boss xong vào cửa là Win!
-                    stopMusic();
-                    playSE(7);
+            // ==========================================
+            // 4. CẬP NHẬT HIỆU ỨNG (HẠT VÀ CHỮ SÁT THƯƠNG)
+            // ==========================================
+            for (int i = 0; i < floatingTextList.size(); i++) {
+                if (floatingTextList.get(i) != null) {
+                    floatingTextList.get(i).update();
+                    if (floatingTextList.get(i).life <= 0) {
+                        floatingTextList.remove(i);
+                        i--;
+                    }
                 }
             }
-        }
-        }
-        for (int i = 0; i < particleList.size(); i++) {
-            Particle p = particleList.get(i);
-            p.update();
-            if (p.life <= 0) {
-                particleList.remove(i);
-                i--;
+            
+            for (int i = 0; i < particleList.size(); i++) {
+                Particle p = particleList.get(i);
+                p.update();
+                if (p.life <= 0) {
+                    particleList.remove(i);
+                    i--;
+                }
             }
-        }
-        
+
+            // ==========================================
+            // 5. LOGIC CHUYỂN MÀN / CHIẾN THẮNG
+            // ==========================================
+            if (monsterList.isEmpty()) {
+                Rectangle doorWorldHitbox = new Rectangle(20 * tileSize, 20 * tileSize, tileSize * 2, tileSize);
+                
+                if (player.getBounds().intersects(doorWorldHitbox)) {
+                    if (currentLevel < 10) { 
+                        nextLevel();
+                    } else {
+                        gameState = gameWinState; 
+                        stopMusic();
+                        playSE(7);
+                    }
+                }
+            } 
+            
+        } // <--- Kết thúc khối if (gameState == playState)
     }
 
     @Override
@@ -260,34 +252,7 @@ public class GamePanel extends JPanel implements Runnable {
                 g2.drawOval(screenHitX, screenHitY, player.meleeHitbox.width, player.meleeHitbox.height);
             } 
             // CHÉM THƯỜNG: CHỈ HIỆN LƯỠI KIẾM QUÉT QUA
-            else {
-                int attackRange = tileSize * 2; 
-                int totalConeAngle = 120; // Tổng quãng đường kiếm sẽ quét
-                    
-                int centerScreenX = player.screenX + 24;
-                int centerScreenY = player.screenY + 24;
-                int drawX = centerScreenX - attackRange;
-                int drawY = centerScreenY - attackRange;
-
-                int centerAngle = (int) Math.toDegrees(-player.meleeAttackAngle);
-                int startAngle = centerAngle - totalConeAngle / 2;
-
-                double progress = (double) player.meleeAttackCounter / 15.0;
-                int currentSweepAngle = (int) (totalConeAngle * progress);
-
-                // VỊ TRÍ CỦA LƯỠI KIẾM HIỆN TẠI
-                int bladeThickness = 20; // Độ dày của lưỡi kiếm (20 độ)
-                int bladeStartAngle = startAngle + currentSweepAngle - bladeThickness;
-                    
-                // LỚP 1: Viền ngoài của lưỡi kiếm (Màu xanh lơ chớp nhoáng)
-                g2.setColor(new Color(150, 255, 255, 220)); 
-                g2.fillArc(drawX, drawY, attackRange * 2, attackRange * 2, bladeStartAngle, bladeThickness);
-
-                // LỚP 2: Lõi kim loại của kiếm (Màu trắng tinh)
-                // Vẽ lùi vào trong một chút (drawX+5) để tạo độ sắc của mép kiếm
-                g2.setColor(Color.WHITE); 
-                g2.fillArc(drawX + 5, drawY + 5, (attackRange * 2) - 10, (attackRange * 2) - 10, bladeStartAngle, bladeThickness);
-            }
+            
         }
 
             for (int i = 0; i < monsterList.size(); i++) {
@@ -297,7 +262,12 @@ public class GamePanel extends JPanel implements Runnable {
             for (int i = 0; i < bulletList.size(); i++) {
                 bulletList.get(i).draw(g2);
             }
-
+            
+            for (int i = 0; i < floatingTextList.size(); i++) {
+                if (floatingTextList.get(i) != null) {
+                floatingTextList.get(i).draw(g2);
+                }
+            }
             ui.draw(g2);
 
             // NẾU TẠM DỪNG HOẶC CHẾT, VẼ MỘT LỚP PHỦ ĐEN LÊN TRÊN CÙNG
@@ -309,6 +279,9 @@ public class GamePanel extends JPanel implements Runnable {
             }
             else if (gameState == gameWinState) {
             ui.drawGameWinScreen(g2);
+            }
+            else if (gameState == upgradeState) {
+                ui.drawUpgradeScreen(g2);
             }
             for (int i = 0; i < particleList.size(); i++) {
                 particleList.get(i).draw(g2);
@@ -331,10 +304,16 @@ public class GamePanel extends JPanel implements Runnable {
             return; // Dừng hàm tại đây, KHÔNG sinh bầy quái nhỏ nữa!
         }
         // TĂNG SỐ LƯỢNG THEO LEVEL
-        int monsterCount = 5 + (level * 3); 
+        int monsterCount = 8 + (level * 3); 
         int spawned = 0;
         
-        while (spawned < monsterCount) {
+        // ĐÃ FIX: Lắp thêm bộ đếm an toàn
+        int attempts = 0; 
+        
+        // Cổng bảo vệ: Thử tìm chỗ đứng tối đa 500 lần, nếu không tìm được thì bỏ qua luôn!
+        while (spawned < monsterCount && attempts < 500) {
+            attempts++; 
+            
             int col = (int)(Math.random() * (maxWorldCol - 2)) + 1;
             int row = (int)(Math.random() * (maxWorldRow - 2)) + 1;
 
@@ -344,23 +323,19 @@ public class GamePanel extends JPanel implements Runnable {
                 if (distance > 8) { 
                     int worldX = col * tileSize;
                     int worldY = row * tileSize;
-                    
                     int type = (Math.random() < 0.6) ? 1 : 2; 
                     
-                    // Khởi tạo quái vật với HP và tốc độ GỐC
                     Monster m = new Monster(this, worldX, worldY, type);
                     
-                    // ==========================================
-                    // ĐÃ XÓA TĂNG CHỈ SỐ THEO LEVEL
-                    // Chỉ giữ lại một chút đặc trưng nhẹ của map (Cố định, không mạnh lên)
-                    // ==========================================
-                    if (currentTheme == THEME_DUNGEON) {
-                        m.hp += 1; // Hầm ngục: Quái trâu hơn 1 chút thôi
-                    } 
-                    else if (currentTheme == THEME_DESERT) {
-                        m.speed += 1; // Sa mạc: Quái chạy nhanh hơn 1 chút
+                    // Cơ chế Elite
+                    if (level >= 5 && type == 1 && Math.random() < 0.1) {
+                        m.transformToElite(); 
                     }
-                    // Nếu ở Rừng (THEME_FOREST), quái giữ nguyên gốc 100%
+
+                    if (currentTheme == THEME_DUNGEON) m.maxHp += 1; 
+                    else if (currentTheme == THEME_DESERT) m.speed += 1; 
+                    
+                    if (m.isElite == false) m.hp = m.maxHp; 
                     
                     monsterList.add(m);
                     spawned++; 
@@ -370,46 +345,115 @@ public class GamePanel extends JPanel implements Runnable {
     }
 
     public void nextLevel() {
-    // 1. Tăng cấp độ
-    currentLevel++;
+        // Dời nhân vật ra khỏi cửa ngay lập tức
+        player.x = tileSize * 15;
+        player.y = tileSize * 15;
+        player.isMeleeAttacking = false; 
 
-    // 2. Chọn chủ đề ngẫu nhiên (0: Forest, 1: Dungeon, 2: Desert)
-    // Đảm bảo chủ đề mới khác hoàn toàn chủ đề hiện tại
-    int nextTheme;
-    java.util.Random rand = new java.util.Random();
-    do {
-        nextTheme = rand.nextInt(3); 
-    } while (nextTheme == currentTheme);
+        // Tăng level
+        currentLevel++;
 
-    // 3. Thực hiện chuyển đổi map
-    transitionToNewMap(nextTheme, currentLevel);
-}
+        // Nếu lên màn 4 hoặc 7 (tức là vừa qua 3 màn) thì văng ra bảng chọn nâng cấp
+        if ((currentLevel - 1) % 3 == 0 && currentLevel <= 10) {
+            rollUpgrades();
+            gameState = upgradeState; 
+        } else {
+            // Không còn dùng Random Theme nữa, giao phó hết cho hàm mới
+            transitionToNewMap(currentLevel);
+        }
+    }
+    public void rollUpgrades() {
+        java.util.ArrayList<Integer> pool = new java.util.ArrayList<>();
+        
+        // 5 Nâng cấp chung (Có thể cộng dồn nhiều lần)
+        pool.add(1); pool.add(2); pool.add(3);
+        pool.add(8); pool.add(9);
+        
+        // Nâng cấp theo Class
+        if (player.classType == 0) { // --- XẠ THỦ ---
+            // Thẻ cộng dồn (Sát thương, Tốc đánh)
+            pool.add(4); pool.add(5);
+            
+            // ĐÃ FIX: Thẻ độc nhất (Chỉ cho vào lồng cầu nếu chưa sở hữu)
+            if (player.doubleShot == false) {
+                pool.add(10); // Súng nòng đôi
+            }
+            if (player.ultiBulletCount == 24) { // Nghĩa là chưa nhặt thẻ lên 36
+                pool.add(11); // Bão đạn
+            }
+            
+        } else if (player.classType == 1) { // --- KIẾM SĨ ---
+            // Thẻ cộng dồn
+            pool.add(6); pool.add(7);
+            
+            // ĐÃ FIX: Thẻ độc nhất (Chỉ cho vào nếu chỉ số góc/tầm chém vẫn bằng 0)
+            if (player.meleeRangeBonus == 0) {
+                pool.add(12); // Gươm khổng lồ
+            }
+            if (player.meleeAngleBonus == 0) {
+                pool.add(13); // Chém toàn phong
+            }
+        }
+        
+        // Lắc lồng cầu
+        java.util.Collections.shuffle(pool);
+        
+        // Bốc 3 thẻ đầu tiên
+        for (int i = 0; i < 3; i++) { 
+            availableUpgrades[i] = pool.get(i); 
+        }
+    }
+    // ==========================================
+    // HÀM CHUYỂN ĐỔI MỨC ÂM LƯỢNG (0-5) SANG DECIBEL
+    // ==========================================
+    public float getVolumeDecibels(int volumeLevel) {
+        switch(volumeLevel) {
+            case 0: return -80.0f; // Mute (Im lặng tuyệt đối)
+            case 1: return -20.0f; // Rất nhỏ
+            case 2: return -12.0f; // Nhỏ
+            case 3: return -5.0f;  // Vừa phải (Mặc định)
+            case 4: return 1.0f;   // To
+            case 5: return 6.0f;   // Rất to
+            default: return -5.0f;
+        }
+    }
+
     public void playMusic(int i) {
         music.stop();
         music.setFile(i);
+        // Lấy mức âm lượng hiện tại từ Menu và áp dụng ngay
+        music.setVolume(getVolumeDecibels(musicVolume)); 
         music.play();
-        music.loop(); // Nhạc nền thì phải lặp lại
+        music.loop(); 
     }
 
     public void stopMusic() {
         music.stop();
     }
+    public void pauseMusic() {
+        music.pause();
+    }
+    public void resumeMusic() {
+        music.resume();
+    }
 
     public void playSE(int i) {
-        se.setFile(i); // Nạp file âm thanh vào trước
+        se.setFile(i); 
         
-        // --- CHỈNH ÂM LƯỢNG TÙY THEO LOẠI ÂM THANH ---
-        if (i == 1) { 
-            // Nếu là file số 1 (Tiếng súng), giảm đi 15 decibel
-            se.setVolume(-15.0f); 
-        } else if (i == 0) {
-            // Nếu sau này bạn có muốn giảm âm lượng nhạc nền (music), bạn có thể làm tương tự ở hàm playMusic
-        } else {
-            // Các tiếng khác (Quái chết, Game over) giữ nguyên âm lượng gốc
-            se.setVolume(0.0f); 
+        // Lấy mức âm lượng hiệu ứng từ Menu
+        float currentVol = getVolumeDecibels(seVolume);
+        
+        // Nếu menu đã tắt âm (Mức 0), thì không cần trừ thêm, ngược lại thì giảm nhẹ cho các âm quá ồn
+        if (seVolume > 0) {
+            if (i == 1) { 
+                currentVol -= 15.0f; // Tiếng súng nghe đanh, giảm 15dB so với nền
+            } else if (i == 2) {
+                currentVol -= 5.0f;  // Tiếng kiếm chém giảm 5dB cho đỡ đinh tai
+            }
         }
         
-        se.play(); // Cuối cùng mới phát âm thanh
+        se.setVolume(currentVol);
+        se.play(); 
     }
     // ==========================================
     // HÀM TẠO HIỆU ỨNG HẠT (DÙNG CHUNG CHO CẢ SÚNG VÀ DAO)
@@ -428,29 +472,64 @@ public class GamePanel extends JPanel implements Runnable {
     }
 // Hàm này được gọi khi nhân vật đi vào Cổng Dịch Chuyển hoặc qua Ải
     // 1. ĐÃ SỬA CỬA NGÕ: Nhận vào int targetTheme và int level
-    public void transitionToNewMap(int targetTheme, int level) {
+    public void transitionToNewMap(int level) {
         
         // Dọn dẹp chiến trường cũ
         bulletList.clear(); 
         monsterList.clear(); 
 
-        // CẬP NHẬT ĐỒ HỌA MỚI
-        currentTheme = targetTheme;
+        // ==========================================
+        // CẬP NHẬT THEME THEO ĐÚNG THIẾT KẾ MÀN CHƠI
+        // ==========================================
+        if (level >= 1 && level <= 3) {
+            currentTheme = THEME_FOREST; // Màn 1,2,3 là Rừng
+        } else if (level >= 4 && level <= 6) {
+            currentTheme = THEME_DUNGEON; // Màn 4,5,6 là Ngục
+        } else if (level >= 7 && level <= 9) {
+            currentTheme = THEME_DESERT; // Màn 7,8,9 là Sa mạc
+        } else if (level >= 10) {
+            currentTheme = THEME_DUNGEON; // Đấu trường Boss dùng nền Ngục Tối cho u ám!
+        }
+
+        // Tải ảnh gạch và kết cấu ma trận bản đồ
         tileM.getTileInfo(); 
-        
-        // 2. LÚC NÀY MÁY TÍNH ĐÃ HIỂU 'level' LÀ GÌ NÊN SẼ HẾT LỖI
         tileM.loadMap(level); 
 
-        //  HỒI MÁU KHI QUA MÀN 
+        // HỒI MÁU KHI QUA MÀN 
         player.hp += 2;
         if (player.hp > player.maxHp) {
             player.hp = player.maxHp;
         }
-        // Reset nhân vật về điểm xuất phát (Ví dụ: ô 15x15)
+
+        // Reset nhân vật về điểm xuất phát
         player.x = tileSize * 15; 
         player.y = tileSize * 15;
         player.isMeleeAttacking = false; 
+        player.invincible = true;
+        player.invincibleCounter = 0;
+        
         spawnMonsters(level);
+        
+        // ĐỔI NHẠC
+        if (level == 1) {
+            playMusic(0); // Nhạc vô trận
+        } else if (level == 10) {
+            playMusic(8); // Nhạc đánh Boss
+        }
     }
-    
+    // ==========================================
+    // HÀM RESET GAME (DÙNG KHI CHẾT HOẶC CHIẾN THẮNG)
+    // ==========================================
+    public void resetGame() {
+        currentLevel = 1;
+        player.setDefaultValues(); // Đưa máu, tốc độ, nâng cấp về mặc định
+        monsterList.clear();
+        bulletList.clear();
+        particleList.clear();
+        floatingTextList.clear();
+        
+        // Lôi nhân vật ra khỏi cái cửa chiến thắng
+        player.x = tileSize * 15; 
+        player.y = tileSize * 15;
+    }
 }

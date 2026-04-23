@@ -6,38 +6,40 @@ import javax.sound.sampled.FloatControl;
 
 public class Sound {
 
-    // LƯU TRỮ ĐƯỜNG DẪN FILE (Như cũ)
+    public int volumeScale = 3; 
     URL soundURL[] = new URL[30];
     
-    // MỚI: MẢNG LƯU TRỮ CÁC TRÌNH PHÁT NHẠC ĐÃ ĐƯỢC NẠP SẴN VÀO RAM
-    Clip[] clipArray = new Clip[30];
+    // ==========================================
+    // NÂNG CẤP ĐA ÂM (POLYPHONY): MẢNG 2 CHIỀU
+    // Tạo 5 kênh (channels) cho mỗi ID âm thanh để chúng có thể phát chồng lên nhau!
+    // ==========================================
+    Clip[][] clipArray = new Clip[30][5]; 
     int currentSoundId;
 
     public Sound() {
-        // Hãy đổi tên file .wav dưới đây cho khớp với tên file thật của bạn nhé!
-        
-        soundURL[0] = getClass().getResource("/res/music.wav");       // Nhạc nền
-        
-        // --- ÂM THANH SÚNG ---
-        soundURL[1] = getClass().getResource("/res/gun_shoot.wav");   // ID 1: Bắn thường
-        soundURL[3] = getClass().getResource("/res/gun_ulti.wav");    // ID 3: Chiêu cuối súng (VD: Tiếng súng máy/laze)
-        
-        // --- ÂM THANH ĐAO KIẾM ---
-        soundURL[2] = getClass().getResource("/res/sword_swing.wav"); // ID 2: Chém thường
-        soundURL[4] = getClass().getResource("/res/sword_ulti.wav");  // ID 4: Chiêu cuối dao (VD: Tiếng nổ/bão kiếm)
-        
+        // Đường dẫn file .wav của bạn
+        soundURL[0] = getClass().getResource("/res/music.wav");       
+        soundURL[1] = getClass().getResource("/res/gun_shoot.wav");   
+        soundURL[2] = getClass().getResource("/res/sword_swing.wav"); 
+        soundURL[3] = getClass().getResource("/res/gun_ulti.wav");    
+        soundURL[4] = getClass().getResource("/res/sword_ulti.wav");  
         soundURL[5] = getClass().getResource("/res/gameover.wav");
         soundURL[6] = getClass().getResource("/res/menu.wav");
         soundURL[7] = getClass().getResource("/res/win.wav");
+        soundURL[8] = getClass().getResource("/res/boss_music.wav");
         
-        // Vòng lặp nạp RAM (Giữ nguyên như cũ)
+        // Vòng lặp nạp RAM siêu tốc
         for(int i = 0; i < soundURL.length; i++) {
             if(soundURL[i] != null) {
                 try {
-                    AudioInputStream ais = AudioSystem.getAudioInputStream(soundURL[i]);
-                    clipArray[i] = AudioSystem.getClip();
-                    clipArray[i].open(ais);
+                    // Tạo ra 5 bản sao độc lập cho mỗi file âm thanh
+                    for (int j = 0; j < 5; j++) {
+                        AudioInputStream ais = AudioSystem.getAudioInputStream(soundURL[i]);
+                        clipArray[i][j] = AudioSystem.getClip();
+                        clipArray[i][j].open(ais);
+                    }
                 } catch (Exception e) {
+                    System.out.println("LỖI NẠP ÂM THANH Ở ID: " + i);
                     e.printStackTrace();
                 }
             }
@@ -45,35 +47,69 @@ public class Sound {
     }
 
     public void setFile(int i) {
-        // Thay vì mở file mới, bây giờ ta chỉ cần "Chỉ điểm" ID của âm thanh cần phát
         currentSoundId = i;
     }
 
     public void play() {
-        if(clipArray[currentSoundId] != null) {
-            // TUA LẠI TỪ ĐẦU (Rewind) và PHÁT (Start)
-            // Lệnh này không tốn thời gian truy cập ổ cứng nên game sẽ KHÔNG BỊ KHỰNG
-            clipArray[currentSoundId].setFramePosition(0);
-            clipArray[currentSoundId].start();
+        // Thuật toán quét kênh: Tìm kênh nào ĐANG RẢNH thì nhét âm thanh vào đó
+        for (int j = 0; j < 5; j++) {
+            if (clipArray[currentSoundId][j] != null && !clipArray[currentSoundId][j].isRunning()) {
+                clipArray[currentSoundId][j].setFramePosition(0);
+                clipArray[currentSoundId][j].start();
+                return; // Tìm được kênh rảnh và phát xong thì thoát hàm
+            }
+        }
+        
+        // Nếu bắn quá nhanh (Cả 5 kênh đều đang bận kêu), thì ép kênh số 0 phát đè lại
+        if (clipArray[currentSoundId][0] != null) {
+            clipArray[currentSoundId][0].setFramePosition(0);
+            clipArray[currentSoundId][0].start();
         }
     }
 
     public void loop() {
-        if(clipArray[currentSoundId] != null) {
-            clipArray[currentSoundId].loop(Clip.LOOP_CONTINUOUSLY);
+        // Nhạc nền (Loop) thì chỉ cần chạy ở kênh 0 là đủ
+        if(clipArray[currentSoundId][0] != null) {
+            clipArray[currentSoundId][0].loop(Clip.LOOP_CONTINUOUSLY);
         }
     }
 
     public void stop() {
-        if(clipArray[currentSoundId] != null) {
-            clipArray[currentSoundId].stop();
+        // Muốn tắt tiếng thì phải tắt cả 5 kênh
+        for (int j = 0; j < 5; j++) {
+            if (clipArray[currentSoundId][j] != null) {
+                clipArray[currentSoundId][j].stop();
+            }
         }
     }
 
     public void setVolume(float volume) {
-        if(clipArray[currentSoundId] != null) {
-            FloatControl gainControl = (FloatControl) clipArray[currentSoundId].getControl(FloatControl.Type.MASTER_GAIN);
-            gainControl.setValue(volume);
+        // Tương tự, chỉnh âm lượng là phải áp dụng đồng bộ cho cả 5 kênh
+        for (int j = 0; j < 5; j++) {
+            if(clipArray[currentSoundId][j] != null) {
+                try {
+                    FloatControl gainControl = (FloatControl) clipArray[currentSoundId][j].getControl(FloatControl.Type.MASTER_GAIN);
+                    gainControl.setValue(volume);
+                } catch (IllegalArgumentException e) {
+                    // Chống Crash game nếu file .wav bị lỗi định dạng
+                }
+            }
+        }
+    }
+    // ==========================================
+    // HÀM TẠM DỪNG VÀ PHÁT TIẾP (DÀNH CHO NHẠC NỀN)
+    // ==========================================
+    public void pause() {
+        // Hàm stop() của thư viện Clip thực chất là tạm ngắt âm thanh tại chỗ
+        if(clipArray[currentSoundId][0] != null) {
+            clipArray[currentSoundId][0].stop(); 
+        }
+    }
+
+    public void resume() {
+        // start() sẽ cho phép Clip chạy tiếp từ frame nó vừa bị ngắt
+        if(clipArray[currentSoundId][0] != null) {
+            clipArray[currentSoundId][0].start();
         }
     }
 }
